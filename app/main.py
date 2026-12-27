@@ -1,3 +1,4 @@
+
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -5,12 +6,21 @@ from google.genai import types
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+
+# ==========================================
+# 1. APPLICATION SETUP
+# ==========================================
+
 app = FastAPI(title="Baat2Quote API")
 
 load_dotenv()
 
 client = genai.Client()
 
+
+# ==========================================
+# 2. CUSTOMER ENQUIRY MODEL
+# ==========================================
 
 class Enquiry(BaseModel):
     customer_name: str
@@ -20,6 +30,10 @@ class Enquiry(BaseModel):
     location: str | None = None
 
 
+# ==========================================
+# 3. HOME ENDPOINT
+# ==========================================
+
 @app.get("/")
 def home():
     return {
@@ -27,7 +41,13 @@ def home():
         "status": "running"
     }
 
+
+# ==========================================
+# 4. STORE CUSTOMER ENQUIRIES
+# ==========================================
+
 enquiries = []
+
 
 @app.post("/enquiries")
 def create_enquiry(enquiry: Enquiry):
@@ -43,54 +63,438 @@ def create_enquiry(enquiry: Enquiry):
         "enquiry": enquiry_data
     }
 
+
 @app.get("/enquiries")
 def get_enquiries():
+
     return {
         "total": len(enquiries),
         "enquiries": enquiries
     }
+
+
+# ==========================================
+# 5. AI EXTRACTION MODELS
+# ==========================================
 
 class Task(BaseModel):
     task: str
     quantity: int | None = None
 
 
+class ScopeDetails(BaseModel):
+
+    # Electrical
+    installation_location: str | None = None
+    existing_wiring_condition: str | None = None
+    fan_or_switch_specifications: str | None = None
+    wiring_modifications: str | None = None
+
+    # Plumbing
+    installation_or_repair_location: str | None = None
+    existing_pipe_or_fitting_condition: str | None = None
+    pipe_and_fitting_specifications: str | None = None
+    leakage_or_damage_details: str | None = None
+
+    # Painting
+    area_to_be_painted: str | None = None
+    surface_condition: str | None = None
+    paint_type_and_brand: str | None = None
+    number_of_coats: str | None = None
+    surface_preparation_requirements: str | None = None
+
+    # Carpentry
+    work_location: str | None = None
+    type_of_carpentry_work: str | None = None
+    dimensions: str | None = None
+    material_and_finish_preferences: str | None = None
+    design_or_reference: str | None = None
+
+    # Common
+    material_supply_preference: str | None = None
+    site_accessibility: str | None = None
+    preferred_start_date: str | None = None
+    preferred_completion_date: str | None = None
+
+
 class ExtractedEnquiry(BaseModel):
     service_category: str
+    trade: str
     tasks: list[Task]
     location: str | None = None
+    customer_budget: str | None = None
+    scope_details: ScopeDetails
     missing_information: list[str]
+
 
 class ExtractionRequest(BaseModel):
     message: str
 
+
+# ==========================================
+# 6. TRADE-SPECIFIC CHECKLISTS
+# ==========================================
+
+TRADE_CHECKLISTS = {
+
+    "Electrical": {
+
+        "mandatory": [
+            "installation_location",
+            "existing_wiring_condition",
+            "material_supply_preference"
+        ],
+
+        "recommended": [
+            "fan_or_switch_specifications",
+            "wiring_modifications",
+            "site_accessibility"
+        ],
+
+        "optional": [
+            "preferred_start_date",
+            "preferred_completion_date",
+            "customer_budget"
+        ]
+    },
+
+
+    "Plumbing": {
+
+        "mandatory": [
+            "installation_or_repair_location",
+            "existing_pipe_or_fitting_condition",
+            "material_supply_preference"
+        ],
+
+        "recommended": [
+            "pipe_and_fitting_specifications",
+            "leakage_or_damage_details",
+            "site_accessibility"
+        ],
+
+        "optional": [
+            "preferred_start_date",
+            "preferred_completion_date",
+            "customer_budget"
+        ]
+    },
+
+
+    "Painting": {
+
+        "mandatory": [
+            "area_to_be_painted",
+            "surface_condition",
+            "material_supply_preference"
+        ],
+
+        "recommended": [
+            "paint_type_and_brand",
+            "number_of_coats",
+            "surface_preparation_requirements"
+        ],
+
+        "optional": [
+            "preferred_start_date",
+            "preferred_completion_date",
+            "customer_budget"
+        ]
+    },
+
+
+    "Carpentry": {
+
+        "mandatory": [
+            "work_location",
+            "type_of_carpentry_work",
+            "material_supply_preference"
+        ],
+
+        "recommended": [
+            "dimensions",
+            "material_and_finish_preferences",
+            "design_or_reference"
+        ],
+
+        "optional": [
+            "preferred_start_date",
+            "preferred_completion_date",
+            "customer_budget"
+        ]
+    }
+
+}
+
+
+CLARIFICATION_QUESTIONS = {
+
+    # Electrical
+    "installation_location":
+        "In which rooms or areas do you want the electrical work done?",
+
+    "existing_wiring_condition":
+        "Are the existing wiring and installation points already available?",
+
+    "material_supply_preference":
+        "Will you provide the required materials, or should the contractor arrange them?",
+
+    "fan_or_switch_specifications":
+        "Do you have a preferred fan or switch brand, model or specification?",
+
+    "wiring_modifications":
+        "Will any new wiring or electrical modifications be required?",
+
+    "site_accessibility":
+        "Are there any site access restrictions or special arrangements?",
+
+
+    # Plumbing
+    "installation_or_repair_location":
+        "Where exactly is the plumbing installation or repair required?",
+
+    "existing_pipe_or_fitting_condition":
+        "What is the current condition of the pipes or fittings?",
+
+    "pipe_and_fitting_specifications":
+        "Do you have a preferred pipe or fitting type or brand?",
+
+    "leakage_or_damage_details":
+        "Can you describe the leakage or damage in more detail?",
+
+
+    # Painting
+    "area_to_be_painted":
+        "Approximately how large is the area that needs painting?",
+
+    "surface_condition":
+        "What is the current condition of the walls or surfaces?",
+
+    "paint_type_and_brand":
+        "Do you have a preferred paint type or brand?",
+
+    "number_of_coats":
+        "How many coats of paint would you prefer?",
+
+    "surface_preparation_requirements":
+        "Will the surfaces require sanding, filling or other preparation?",
+
+
+    # Carpentry
+    "work_location":
+        "Where exactly is the carpentry work required?",
+
+    "type_of_carpentry_work":
+        "Could you describe the carpentry work you need?",
+
+    "dimensions":
+        "Could you provide the required dimensions?",
+
+    "material_and_finish_preferences":
+        "Do you have a preferred material or finish?",
+
+    "design_or_reference":
+        "Do you have a design, reference image or sample to share?",
+
+
+    # Common
+    "preferred_start_date":
+        "When would you prefer the work to begin?",
+
+    "preferred_completion_date":
+        "By when would you like the work completed?"
+}
+
+
+def validate_scope(enquiry: ExtractedEnquiry):
+
+    trade = enquiry.trade
+
+    # Get the checklist for the identified trade
+    checklist = TRADE_CHECKLISTS.get(trade)
+
+    if checklist is None:
+        return {
+            "trade": trade,
+            "scope_status": "manual_review",
+            "message": "No validation checklist available for this trade."
+        }
+
+    scope_details = enquiry.scope_details
+
+    # Check mandatory information
+    missing_mandatory = []
+
+    for field in checklist["mandatory"]:
+
+        value = getattr(scope_details, field, None)
+
+        if not value or not value.strip():
+            missing_mandatory.append(field)
+
+    # Check recommended information
+    missing_recommended = []
+
+    for field in checklist["recommended"]:
+
+        value = getattr(scope_details, field, None)
+
+        if not value or not value.strip():
+            missing_recommended.append(field)
+
+    # Check optional information
+    missing_optional = []
+
+    for field in checklist["optional"]:
+
+        if field == "customer_budget":
+            value = enquiry.customer_budget
+        else:
+            value = getattr(scope_details, field, None)
+
+        if not value or not value.strip():
+            missing_optional.append(field)
+
+    # Determine whether quotation can proceed
+    scope_status = (
+        "incomplete" if missing_mandatory else "ready_for_review"
+    )
+
+    mandatory_questions = [
+        CLARIFICATION_QUESTIONS[field]
+        for field in missing_mandatory
+    ]
+
+    recommended_questions = [
+        CLARIFICATION_QUESTIONS[field]
+        for field in missing_recommended
+    ]
+    
+    return {
+        "trade": trade,
+        "scope_status": scope_status,
+        "missing_mandatory_information": missing_mandatory,
+        "missing_recommended_information": missing_recommended,
+        "missing_optional_information": missing_optional,
+        "mandatory_questions": mandatory_questions,
+        "recommended_questions": recommended_questions
+    }
+
+
+# ==========================================
+# 7. GEMINI AI EXTRACTION FUNCTION
+# ==========================================
+
 def extract_enquiry(message: str) -> ExtractedEnquiry:
 
     response = client.models.generate_content(
+
         model="gemini-3.5-flash-lite",
 
         contents=f"""
         Extract service requirements from this customer enquiry.
 
-        Do not invent or assume any details.
-        If information is missing or unclear,
-        include it in missing_information.
+        1. PROJECT CATEGORY
+        Identify the broader project category.
+        Example: Bathroom Renovation.
+
+        2. TRADE
+        Identify the primary trade involved.
+        Choose one of:
+        Plumbing, Electrical, Painting, Carpentry, Other.
+
+        3. TASKS
+        Extract individual tasks and quantities.
+        Do not invent quantities.
+        If quantity is not specified, return null.
+
+        4. LOCATION
+        Extract the customer's location if mentioned.
+        Otherwise return null.
+
+        5. CUSTOMER BUDGET
+        Extract the stated budget and preserve its original wording.
+        If no budget is mentioned, return null.
+
+        6. SCOPE DETAILS
+        Populate relevant fields in scope_details using
+        only information explicitly provided by the customer.
+
+        For Electrical:
+        - installation_location
+        - existing_wiring_condition
+        - fan_or_switch_specifications
+        - wiring_modifications
+
+        For Plumbing:
+        - installation_or_repair_location
+        - existing_pipe_or_fitting_condition
+        - pipe_and_fitting_specifications
+        - leakage_or_damage_details
+
+        For Painting:
+        - area_to_be_painted
+        - surface_condition
+        - paint_type_and_brand
+        - number_of_coats
+        - surface_preparation_requirements
+
+        For Carpentry:
+        - work_location
+        - type_of_carpentry_work
+        - dimensions
+        - material_and_finish_preferences
+        - design_or_reference
+
+        Common details:
+        - material_supply_preference
+        - site_accessibility
+        - preferred_start_date
+        - preferred_completion_date
+
+        Use null for information not provided.
+        Do not invent or assume details.
+
+        7. MISSING INFORMATION
+        Identify important missing or unclear details
+        that may affect quotation accuracy.
 
         Customer enquiry:
         {message}
         """,
 
+
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_schema=ExtractedEnquiry,
         ),
+
     )
 
     return response.parsed
 
-@app.post("/extract-enquiry", response_model=ExtractedEnquiry)
+# ==========================================
+# 8. AI EXTRACTION API ENDPOINT
+# ==========================================
+
+@app.post(
+    "/extract-enquiry",
+    response_model=ExtractedEnquiry
+)
 def extract_enquiry_endpoint(request: ExtractionRequest):
 
     result = extract_enquiry(request.message)
+
+    return result
+
+
+# ==========================================
+# 9. SCOPE VALIDATION API ENDPOINT
+# ==========================================
+
+@app.post("/validate-scope")
+def validate_scope_endpoint(enquiry: ExtractedEnquiry):
+
+    result = validate_scope(enquiry)
 
     return result

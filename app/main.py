@@ -305,6 +305,81 @@ CLARIFICATION_QUESTIONS = {
         "By when would you like the work completed?"
 }
 
+PRICING_RULES = {
+    "Electrical": {
+        "install ceiling fans": {
+            "unit": "per_fan",
+            "labour_rate": 500,
+            "material_rate": 0
+        }
+    }
+}
+
+def calculate_item_price(trade: str, task: str, quantity: int):
+    trade_rules = PRICING_RULES.get(trade)
+
+    if trade_rules is None:
+        return None
+
+    task_rules = trade_rules.get(task.lower())
+
+    if task_rules is None:
+        return None
+
+    labour_rate = task_rules["labour_rate"]
+    material_rate = task_rules["material_rate"]
+
+    unit_price = labour_rate + material_rate
+    subtotal = quantity * unit_price
+
+    return {
+        "task": task,
+        "quantity": quantity,
+        "unit": task_rules["unit"],
+        "labour_rate": labour_rate,
+        "material_rate": material_rate,
+        "unit_price": unit_price,
+        "subtotal": subtotal
+    }
+
+def calculate_quotation(enquiry: ExtractedEnquiry):
+    line_items = []
+    unpriced_items = []
+    total_amount = 0
+
+    for task in enquiry.tasks:
+
+        if task.quantity is None:
+            unpriced_items.append(task.task)
+            continue
+
+        item = calculate_item_price(
+            trade=enquiry.trade,
+            task=task.task,
+            quantity=task.quantity
+        )
+
+        if item is None:
+            unpriced_items.append(task.task)
+            continue
+
+        line_items.append(item)
+        total_amount += item["subtotal"]
+
+    quotation_status = "draft"
+
+    if unpriced_items:
+        quotation_status = "requires_manual_pricing"
+
+    return {
+        "service_category": enquiry.service_category,
+        "trade": enquiry.trade,
+        "line_items": line_items,
+        "unpriced_items": unpriced_items,
+        "total_amount": total_amount,
+        "quotation_status": quotation_status
+    }
+
 
 def validate_scope(enquiry: ExtractedEnquiry):
 
@@ -498,3 +573,17 @@ def validate_scope_endpoint(enquiry: ExtractedEnquiry):
     result = validate_scope(enquiry)
 
     return result
+
+@app.post("/generate-quotation")
+def generate_quotation(enquiry: ExtractedEnquiry):
+    validation_result = validate_scope(enquiry)
+
+    if validation_result["scope_status"] == "incomplete":
+        return {
+            "message": "Scope is incomplete. Please collect the missing information before generating a quotation.",
+            "validation": validation_result
+        }
+
+    quotation = calculate_quotation(enquiry)
+
+    return quotation

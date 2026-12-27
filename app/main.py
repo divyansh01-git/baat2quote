@@ -3,7 +3,7 @@ from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 
@@ -47,6 +47,7 @@ def home():
 # ==========================================
 
 enquiries = []
+quotations = []
 
 
 @app.post("/enquiries")
@@ -586,4 +587,64 @@ def generate_quotation(enquiry: ExtractedEnquiry):
 
     quotation = calculate_quotation(enquiry)
 
+    quotation["quotation_id"] = len(quotations) + 1
+    quotation["approval_status"] = "pending"
+
+    quotations.append(quotation)
+
     return quotation
+
+@app.post("/quotations/{quotation_id}/approve")
+def approve_quotation(quotation_id: int):
+
+    for quotation in quotations:
+        if quotation["quotation_id"] == quotation_id:
+
+            if quotation["approval_status"] != "pending":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Quotation has already been reviewed"
+                )
+
+            quotation["approval_status"] = "approved"
+
+            return {
+                "message": "Quotation approved successfully",
+                "quotation": quotation
+            }
+
+    raise HTTPException(
+        status_code=404,
+        detail="Quotation not found"
+    )
+
+@app.post("/quotations/{quotation_id}/reject")
+def reject_quotation(quotation_id: int):
+
+    for quotation in quotations:
+        if quotation["quotation_id"] == quotation_id:
+
+            if quotation["approval_status"] != "pending":
+                raise HTTPException(
+                    status_code=400,
+                    detail="Quotation has already been reviewed"
+                )
+
+            quotation["approval_status"] = "rejected"
+
+            return {
+                "message": "Quotation rejected successfully",
+                "quotation": quotation
+            }
+
+    raise HTTPException(
+        status_code=404,
+        detail="Quotation not found"
+    )
+
+@app.get("/quotations")
+def get_quotations():
+    return {
+        "total": len(quotations),
+        "quotations": quotations
+    }

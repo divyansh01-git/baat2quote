@@ -1,10 +1,25 @@
-from app.sheets_service import add_quotation_to_sheet, update_quotation_status
+from app.sheets_service import (
+    add_quotation_to_sheet,
+    update_quotation_status,
+    quotation_exists_in_sheet
+)
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from datetime import datetime, timezone
+from database.db import (
+    create_tables,
+    save_quotation,
+    get_all_quotations,
+    get_quotation_by_id,
+    update_quotation_status as update_db_quotation_status,
+    update_sheets_sync_status,
+    get_failed_sync_quotations
+)
+
 
 
 # ==========================================
@@ -12,6 +27,7 @@ from pydantic import BaseModel
 # ==========================================
 
 app = FastAPI(title="Baat2Quote API")
+create_tables()
 
 load_dotenv()
 
@@ -47,7 +63,6 @@ def home():
 # ==========================================
 
 enquiries = []
-quotations = []
 
 
 @app.post("/enquiries")
@@ -577,6 +592,7 @@ def validate_scope_endpoint(enquiry: ExtractedEnquiry):
 
 @app.post("/generate-quotation")
 def generate_quotation(enquiry: ExtractedEnquiry):
+
     validation_result = validate_scope(enquiry)
 
     if validation_result["scope_status"] == "incomplete":
@@ -587,68 +603,153 @@ def generate_quotation(enquiry: ExtractedEnquiry):
 
     quotation = calculate_quotation(enquiry)
 
-    quotation["quotation_id"] = len(quotations) + 1
     quotation["approval_status"] = "pending"
+    quotation["location"] = enquiry.location
+    quotation["created_at"] = datetime.now(timezone.utc).isoformat()
 
-    quotations.append(quotation)
+    quotation["quotation_id"] = save_quotation(quotation)
 
-    add_quotation_to_sheet(quotation)
+    try:
+        add_quotation_to_sheet(quotation)
+        update_sheets_sync_status(quotation["quotation_id"], "synced")
+
+    except Exception:
+        update_sheets_sync_status(quotation["quotation_id"], "failed")
+
+    quotation["sheets_sync_status"] = get_quotation_by_id(
+        quotation["quotation_id"]
+    )["sheets_sync_status"]
 
     return quotation
 
 @app.post("/quotations/{quotation_id}/approve")
 def approve_quotation(quotation_id: int):
 
-    for quotation in quotations:
-        if quotation["quotation_id"] == quotation_id:
+    quotation = get_quotation_by_id(quotation_id)
 
-            if quotation["approval_status"] != "pending":
-                raise HTTPException(
-                    status_code=400,
-                    detail="Quotation has already been reviewed"
-                )
+    if quotation is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Quotation not found"
+        )
 
-            quotation["approval_status"] = "approved"
-            update_quotation_status(quotation_id, "approved")
+    if quotation["approval_status"] != "pending":
+        raise HTTPException(
+            status_code=400,
+            detail="Quotation has already been reviewed"
+        )
 
-            return {
-                "message": "Quotation approved successfully",
-                "quotation": quotation
-            }
+    update_db_quotation_status(quotation_id, "approved")
+    quotation["approval_status"] = "approved"
 
-    raise HTTPException(
-        status_code=404,
-        detail="Quotation not found"
-    )
+    try:
+        update_quotation_status(quotation_id, "approved")
+        update_sheets_sync_status(quotation_id, "synced")
+
+    except Exception:
+        update_sheets_sync_status(quotation_id, "failed")
+
+    quotation["sheets_sync_status"] = get_quotation_by_id(
+        quotation_id
+    )["sheets_sync_status"]
+
+    return {
+        "message": "Quotation approved successfully",
+        "quotation": quotation
+    }
 
 @app.post("/quotations/{quotation_id}/reject")
 def reject_quotation(quotation_id: int):
 
-    for quotation in quotations:
-        if quotation["quotation_id"] == quotation_id:
+    quotation = get_quotation_by_id(quotation_id)
 
-            if quotation["approval_status"] != "pending":
-                raise HTTPException(
-                    status_code=400,
-                    detail="Quotation has already been reviewed"
-                )
+    if quotation is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Quotation not found"
+        )
 
-            quotation["approval_status"] = "rejected"
-            update_quotation_status(quotation_id, "rejected")
+    if quotation["approval_status"] != "pending":
+        raise HTTPException(
+            status_code=400,
+            detail="Quotation has already been reviewed"
+        )
 
-            return {
-                "message": "Quotation rejected successfully",
-                "quotation": quotation
-            }
+    update_db_quotation_status(quotation_id, "rejected")
+    quotation["approval_status"] = "rejected"
 
-    raise HTTPException(
-        status_code=404,
-        detail="Quotation not found"
-    )
+    try:
+        update_quotation_status(quotation_id, "rejected")
+        update_sheets_sync_status(quotation_id, "synced")
+
+    except Exception:
+        update_sheets_sync_status(quotation_id, "failed")
+
+    quotation["sheets_sync_status"] = get_quotation_by_id(
+        quotation_id
+    )["sheets_sync_status"]
+
+    return {
+        "message": "Quotation rejected successfully",
+        "quotation": quotation
+    }
 
 @app.get("/quotations")
 def get_quotations():
+
+    all_quotations = get_all_quotations()
+
     return {
-        "total": len(quotations),
-        "quotations": quotations
+        "total": len(all_quotations),
+        "quotations": all_quotations
+    }
+
+@app.get("/quotations/failed-sync")
+def get_failed_sync():
+
+    failed_quotations = get_failed_sync_quotations()
+
+    return {
+        "total": len(failed_quotations),
+        "quotations": failed_quotations
+    }
+
+@app.post("/quotations/retry-failed-sync")
+def retry_failed_sync():
+
+    failed_quotations = get_failed_sync_quotations()
+
+    successful_syncs = []
+    failed_syncs = []
+
+    for quotation in failed_quotations:
+
+        quotation_id = quotation["quotation_id"]
+
+        try:
+            if quotation_exists_in_sheet(quotation_id):
+
+                result = update_quotation_status(
+                    quotation_id,
+                    quotation["approval_status"]
+                )
+
+                if result == "Quotation not found in Google Sheets":
+                    raise Exception(result)
+
+            else:
+                add_quotation_to_sheet(quotation)
+
+            update_sheets_sync_status(quotation_id, "synced")
+
+            successful_syncs.append(quotation_id)
+
+        except Exception:
+            update_sheets_sync_status(quotation_id, "failed")
+            failed_syncs.append(quotation_id)
+
+    return {
+        "message": "Synchronisation retry completed",
+        "successful_syncs": successful_syncs,
+        "failed_syncs": failed_syncs
     }

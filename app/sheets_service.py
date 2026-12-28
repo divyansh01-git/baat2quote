@@ -83,3 +83,21 @@ def update_quotation_status(quotation_id, approval_status):
             return "Quotation status updated successfully"
 
     return "Quotation not found in Google Sheets"
+
+def quotation_exists_in_sheet(quotation_id):
+    service = get_sheets_service()
+
+    spreadsheet_id = os.getenv("GOOGLE_SHEETS_SPREADSHEET_ID")
+
+    result = service.spreadsheets().values().get(
+        spreadsheetId=spreadsheet_id,
+        range="Sheet1!A:A"
+    ).execute()
+
+    rows = result.get("values", [])
+
+    for row in rows:
+        if row and str(row[0]) == str(quotation_id):
+            return True
+
+    return False

@@ -1,3 +1,4 @@
+*.db
 # Google service account credentials
 credentials/
 

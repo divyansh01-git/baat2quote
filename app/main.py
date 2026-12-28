@@ -1,4 +1,4 @@
-
+from app.sheets_service import add_quotation_to_sheet, update_quotation_status
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -592,6 +592,8 @@ def generate_quotation(enquiry: ExtractedEnquiry):
 
     quotations.append(quotation)
 
+    add_quotation_to_sheet(quotation)
+
     return quotation
 
 @app.post("/quotations/{quotation_id}/approve")
@@ -607,6 +609,7 @@ def approve_quotation(quotation_id: int):
                 )
 
             quotation["approval_status"] = "approved"
+            update_quotation_status(quotation_id, "approved")
 
             return {
                 "message": "Quotation approved successfully",
@@ -631,6 +634,7 @@ def reject_quotation(quotation_id: int):
                 )
 
             quotation["approval_status"] = "rejected"
+            update_quotation_status(quotation_id, "rejected")
 
             return {
                 "message": "Quotation rejected successfully",
